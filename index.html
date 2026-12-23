@@ -64,7 +64,7 @@ dl{display:grid;grid-template-columns:1fr auto;gap:5px 12px;margin:0;font-size:1
 <div id="mis" role="status"></div>
 <div id="menu" class="screen">
   <h1>Poeira<br>e Pólvora</h1>
-  <div><p id="best" hidden></p><button id="cont" class="go" hidden></button><button id="play" class="go">Jogar</button><button id="armb">Armazém</button><div class="two"><button id="helpb">Como jogar</button><button id="rankb">Placar</button></div></div>
+  <div><p id="best" hidden></p><button id="cont" class="go" hidden></button><button id="play" class="go">Jogar</button><div class="two"><button id="armb">Armazém</button><button id="sndm">Som: ligado</button></div><div class="two"><button id="helpb">Como jogar</button><button id="rankb">Placar</button></div></div>
 </div>
 <div id="help" class="screen dim" hidden><div class="panel"><h2>Como jogar</h2>
   <ul id="helpl"><li>Toque nos bandidos antes que o círculo em volta deles se feche. Acertar a cabeça vale o dobro.</li><li>Não atire nos moradores: eles estão de mãos para cima.</li><li>Toque no tambor, no meio do cinto, para recarregar.</li><li>Dinamite voando? Atire nela.</li><li>A estrela enche conforme você acerta. Cheia, ela deixa tudo em câmera lenta com munição livre.</li><li>Cada arma tem sua hora: a espingarda pega o bando inteiro num tiro, e o rifle atravessa escudo e derruba grandão. As duas pagam moedas extras por isso.</li><li>Troque de arma nos botões à esquerda do tambor. A arma guardada recarrega sozinha.</li><li>Cada onda tem uma missão que vale moedas.</li><li>A dinamite da loja derruba todos os bandidos à vista sem ferir moradores. O colete segura um tiro.</li><li>As moedas que sobram no fim da partida vão para o cofre e compram visuais no Armazém.</li><li>A cada duas ondas tem fase bônus: cada objeto jogado para o alto que você acertar vale uma moeda. Se acertar o Tonico, que joga os objetos, perde o bônus todo.</li><li>A cada três ondas o chefe foge a cavalo: derrube todos os comparsas para alcançá-lo. Depois vem o duelo, em que você só deve tocar quando aparecer FOGO!</li></ul>
@@ -84,16 +84,28 @@ const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
 const store={get(k,d){try{return JSON.parse(localStorage.getItem('pep-'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('pep-'+k,JSON.stringify(v))}catch{}}};
 
 /* ---------- som ---------- */
-let AC=null, mute=store.get('mute',false), nbuf;
-function audio(){ if(!AC){ try{ AC=new (window.AudioContext||window.webkitAudioContext)();
-  nbuf=AC.createBuffer(1,AC.sampleRate,AC.sampleRate); const d=nbuf.getChannelData(0); for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1; }catch{} }
+let AC=null, OUT=null, mute=store.get('mute',false), nbuf, mudo=null;
+// No iPhone, a chave de silencioso cala o áudio da web, a menos que a página se declare como mídia.
+function sessao(){ const on=!mute&&!document.hidden; try{ if(navigator.audioSession){navigator.audioSession.type=mute?'ambient':'playback';return} }catch{}
+  if(!/iP(hone|ad|od)/.test(navigator.userAgent)&&!(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1))return;
+  if(!mudo){ const n=4000,b=new Uint8Array(44+n).fill(128),v=new DataView(b.buffer),w=(o,t)=>[...t].forEach((c,k)=>b[o+k]=c.charCodeAt(0)); // iOS antigo: um áudio vazio em laço faz o mesmo papel
+    w(0,'RIFF');v.setUint32(4,36+n,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,8000,true);v.setUint16(32,1,true);v.setUint16(34,8,true);w(36,'data');v.setUint32(40,n,true);
+    mudo=new Audio(URL.createObjectURL(new Blob([b],{type:'audio/wav'})));mudo.loop=true;mudo.setAttribute('playsinline','') }
+  if(on){if(mudo.paused)mudo.play().catch(()=>{})}else mudo.pause(); }
+function audio(){ if(mute)return; sessao();
+  if(!AC||AC.state==='closed'){ try{ AC=new (window.AudioContext||window.webkitAudioContext)();
+    nbuf=AC.createBuffer(1,AC.sampleRate,AC.sampleRate); const d=nbuf.getChannelData(0); for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+    OUT=AC.createGain();OUT.gain.value=1.15;const lim=AC.createDynamicsCompressor();lim.threshold.value=-6;lim.ratio.value=12;lim.attack.value=.002;lim.release.value=.12;OUT.connect(lim).connect(AC.destination); }catch{ AC=null } }
   if(AC&&AC.state!=='running')AC.resume().catch(()=>{}); }
+// O navegador só libera som em alguns eventos de toque: tenta em todos, inclusive ao voltar de outro aplicativo.
+for(const ev of ['pointerup','touchend','click','keydown'])addEventListener(ev,()=>{if(!AC||AC.state!=='running'||(mudo&&mudo.paused))audio()},{capture:true,passive:true});
+document.addEventListener('visibilitychange',()=>{ if(document.hidden){if(mudo)mudo.pause()} else if(AC)audio() });
 function noise(dur,vol,f,type='lowpass',at=0){ if(!AC||mute)return; const t=AC.currentTime+at,s=AC.createBufferSource(),fl=AC.createBiquadFilter(),v=AC.createGain();
   s.buffer=nbuf; fl.type=type; fl.frequency.setValueAtTime(f,t); fl.frequency.exponentialRampToValueAtTime(Math.max(80,f*.15),t+dur);
-  v.gain.setValueAtTime(vol,t); v.gain.exponentialRampToValueAtTime(.001,t+dur); s.connect(fl).connect(v).connect(AC.destination); s.start(t,Math.random()*.4,dur); }
+  v.gain.setValueAtTime(vol,t); v.gain.exponentialRampToValueAtTime(.001,t+dur); s.connect(fl).connect(v).connect(OUT); s.start(t,Math.random()*.4,dur); }
 function tone(f,dur,vol=.15,type='triangle',at=0,f2=f){ if(!AC||mute)return; const t=AC.currentTime+at,o=AC.createOscillator(),v=AC.createGain();
   o.type=type; o.frequency.setValueAtTime(f,t); o.frequency.exponentialRampToValueAtTime(f2,t+dur); v.gain.setValueAtTime(0.001,t); v.gain.linearRampToValueAtTime(vol,t+.012); v.gain.exponentialRampToValueAtTime(.001,t+dur);
-  o.connect(v).connect(AC.destination); o.start(t); o.stop(t+dur+.02); }
+  o.connect(v).connect(OUT); o.start(t); o.stop(t+dur+.02); }
 const sfx={shot(){noise(.32,.6,3800);tone(150,.14,.4,'sine',0,45)}, foe(){noise(.4,.5,1500);tone(100,.2,.4,'sine',0,40)}, dry(){noise(.04,.25,5000,'highpass')},
   load(){noise(.03,.25,4000,'highpass');tone(900,.03,.05,'square')}, hit(){tone(520,.09,.15,'triangle',0,260)}, coin(){tone(1250,.08,.08,'square');tone(1700,.16,.07,'square',.07)},
   bad(){tone(240,.4,.2,'sawtooth',0,90)}, boom(){noise(.8,.8,900);tone(80,.5,.5,'sine',0,30)}, ric(){tone(2400,.18,.05,'sine',0,900)},
@@ -648,12 +660,13 @@ addEventListener('online',()=>send()); if(API)setTimeout(()=>pending()?send():ap
 /* ---------- controles ---------- */
 cv.addEventListener('pointerdown',e=>{e.preventDefault();audio();if(paused)return;const x=(e.clientX-OX)/S,y=(e.clientY-OY)/S;if(mode==='play'||mode==='bonus')shoot(x,y);else if(mode==='duel')duelTap(x,y)});
 for(const ev of ['touchstart','touchmove','contextmenu','gesturestart','dblclick'])cv.addEventListener(ev,e=>e.preventDefault(),{passive:false});
-const setPause=v=>{ if(v&&(paused||!['play','duel','bonus'].includes(mode)))return; paused=v; if(!v&&duel&&['wait','fire','draw'].includes(duel.st))armDuel(); $('snd').textContent=mute?'Ligar o som':'Desligar o som'; $('pmis').textContent=BN?'Fase bônus':misLine(); show(v?'pausew':null); };
+const setPause=v=>{ if(v&&(paused||!['play','duel','bonus'].includes(mode)))return; paused=v; if(!v&&duel&&['wait','fire','draw'].includes(duel.st))armDuel(); somTxt(); $('pmis').textContent=BN?'Fase bônus':misLine(); show(v?'pausew':null); };
 $('pauseb').onclick=()=>setPause(true); $('resume').onclick=()=>{audio();setPause(false)};
-$('snd').onclick=()=>{mute=!mute;store.set('mute',mute);$('snd').textContent=mute?'Ligar o som':'Desligar o som'};
+const somTxt=()=>{$('snd').textContent=mute?'Ligar o som':'Desligar o som';$('sndm').textContent=mute?'Som: desligado':'Som: ligado'};
+$('snd').onclick=$('sndm').onclick=()=>{mute=!mute;store.set('mute',mute);if(mute)sessao();else{audio();sfx.shot();sfx.coin()}somTxt()};somTxt();
 document.addEventListener('visibilitychange',()=>{if(document.hidden)setPause(true)});
 addEventListener('keydown',e=>{if(e.key==='Escape'||e.key==='p')setPause(!paused&&mode!=='shop');else if((mode==='play'||mode==='bonus')&&!paused){if(e.key==='r')doReload();if(e.key==='e')useEye();if(e.key==='q')swap();if('123'.includes(e.key))swap(['rev','esp','rif'][e.key-1]);if(e.key==='d')usaDin()}});
-function menu(){ mode='menu';paused=false;clearField();banner=null;G=null;M=null;$('mis').className='';setPal(1);const b=store.get('best',0),r=store.get('run',null); $('best').hidden=!b;$('best').textContent='Recorde: '+b.toLocaleString('pt-BR'); $('cont').hidden=!r;if(r)$('cont').textContent='Continuar na onda '+r.wave;$('play').textContent=r?'Novo jogo':'Jogar';$('play').className=r?'':'go';$('armb').textContent='Armazém: '+cofre()+(cofre()===1?' moeda':' moedas'); show('menu'); }
+function menu(){ mode='menu';paused=false;clearField();banner=null;G=null;M=null;$('mis').className='';setPal(1);const b=store.get('best',0),r=store.get('run',null); $('best').hidden=!b;$('best').textContent='Recorde: '+b.toLocaleString('pt-BR'); $('cont').hidden=!r;if(r)$('cont').textContent='Continuar na onda '+r.wave;$('play').textContent=r?'Novo jogo':'Jogar';$('play').className=r?'':'go';$('armb').textContent='Armazém: '+cofre(); show('menu'); }
 const begin=()=>{audio();const v=store.get('run',null);if(v)store.set('cofre',cofre()+(+v.gold||0));G=newGame();startWave()};
 $('play').onclick=begin;$('again').onclick=begin;$('cont').onclick=()=>{audio();G=load();startWave()};
 $('next').onclick=()=>{audio();startWave()};$('home').onclick=$('quit').onclick=menu;$('armb').onclick=()=>{drawArm();show('armaz')};$('armx').onclick=menu;$('helpb').onclick=()=>show('help');$('helpx').onclick=()=>show('menu');
